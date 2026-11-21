@@ -594,10 +594,10 @@ function decryptSky(song){
   return out;
 }
 function importAny(raw){
-  const t=raw.replace(/^\s*```.*$/gm,'').trim();
-  if(!t)throw new Error(t('eEmpty'));
-  if(/^[\[{]/.test(t)){
-    let d;try{d=JSON.parse(t)}catch(e){throw new Error(t('eJson'))}
+  const txt=raw.replace(/^\s*```.*$/gm,'').trim();
+  if(!txt)throw new Error(t('eEmpty'));
+  if(/^[\[{]/.test(txt)){
+    let d;try{d=JSON.parse(txt)}catch(e){throw new Error(t('eJson'))}
     if(Array.isArray(d)&&d.length&&d.every(x=>typeof x==='number'))
       throw new Error(t('eNumArr'));
     if(Array.isArray(d))d=d[0];
@@ -606,7 +606,7 @@ function importAny(raw){
     if(!Array.isArray(d.songNotes))throw new Error(t('eNotSky'));
     sky=d;meta={name:d.name,author:d.author,transcribedBy:d.transcribedBy,isComposed:d.isComposed,bpm:d.bpm,bitsPerPage:d.bitsPerPage,pitchLevel:d.pitchLevel};$('unit').value='';convertSky();return;
   }
-  const toks=t.split(/[\s|]+/).filter(Boolean);sky=null;
+  const toks=txt.split(/[\s|]+/).filter(Boolean);sky=null;
   const gridRe=/^(?:[.\-_]+|(?:[A-C][1-5])+)$/i;
   if(toks.filter(x=>gridRe.test(x)).length/toks.length>0.8){
     const slots=toks.map(x=>{
