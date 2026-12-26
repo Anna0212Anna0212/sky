@@ -107,6 +107,10 @@ aside input[type=number]{width:52px}
     <h2 style="margin-top:12px" data-i18n="hAuto"></h2>
     <button id="skyBtn" data-i18n="skyBtn" data-i18n-title="skyBtnT"></button>
     <button id="ptBtn" data-i18n="ptBtn"></button>
+    <button id="midBtn" data-i18n="midBtn"></button>
+    <input type="file" id="midFile" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+    <label><span data-i18n="midGrid"></span> <select id="midGrid"><option value="0" data-i18n="auto"></option><option value="1">1/4</option><option value="2">1/8</option><option value="4">1/16</option><option value="8">1/32</option><option value="3" data-i18n="mid8t"></option><option value="6" data-i18n="mid16t"></option></select></label>
+    <label><span data-i18n="midColor"></span> <select id="midColor"><option value="one" data-i18n="midOne"></option><option value="hands" data-i18n="midHands"></option></select></label>
     <input type="file" id="skyFile" accept=".txt,.json" hidden>
     <label><span data-i18n="unit"></span> <input type="number" id="unit" min="10" data-i18n-ph="auto"></label>
     <div style="font-size:12px;color:#666" data-i18n="layerCol"></div>
@@ -260,6 +264,21 @@ tSeqFlat:['忽略顏色，同方塊同時按','Ignore colors; press a block’s 
 tEnc:['檔案編碼','File encoding','Mã hóa tệp','ファイルのエンコード'],
 tEnc16:['UTF-16 LE（光遇原生）','UTF-16 LE (native to Sky)','UTF-16 LE (định dạng gốc của Sky)','UTF-16 LE（Sky標準）'],
 export:['匯出','Export','Xuất','書き出し'],
+// MIDI
+midBtn:['匯入 MIDI .mid','Import MIDI .mid','Nhập tệp MIDI .mid','MIDI .mid を読み込む'],
+midGrid:['每方塊音符','Note per block','Nốt mỗi khối','1ブロックの音符'],
+mid8t:['1/8 三連','1/8 triplet','1/8 liên ba','8分3連'],
+mid16t:['1/16 三連','1/16 triplet','1/16 liên ba','16分3連'],
+midColor:['MIDI 顏色','MIDI colors','Màu MIDI','MIDIの色'],
+midOne:['全黑','All black','Toàn đen','すべて黒'],
+midHands:['右黑左紅','Right black, left red','Phải đen, trái đỏ','右手黒・左手赤'],
+midDone:['MIDI：{0} 個音、{1} 個方塊（每方塊 {2} ms）','MIDI: {0} notes, {1} blocks ({2} ms per block)','MIDI: {0} nốt, {1} khối ({2} ms mỗi khối)','MIDI：{0}音、{1}ブロック（1ブロック {2} ms）'],
+midKey:['；已設定 1 = {0}','; key set to 1 = {0}','; đã đặt 1 = {0}','；1 = {0} に設定'],
+midFold:['；{0} 個音超出音域，已移高/低八度','; {0} out-of-range notes moved by octaves','; {0} nốt ngoài âm vực đã chuyển quãng tám','；音域外の{0}音をオクターブ移動'],
+midSharp:['；{0} 個半音已降半音','; {0} accidentals lowered a semitone','; {0} nốt thăng/giáng đã hạ nửa cung','；半音{0}個を半音下げ'],
+midSnap:['；{0} 個音對齊到最近的方塊','; {0} notes snapped to the nearest block','; {0} nốt được căn vào khối gần nhất','；{0}音を近いブロックに調整'],
+midTempo:['；曲中有變速，統一用主要速度','; tempo changes replaced by the main tempo','; bài có đổi nhịp độ, dùng nhịp độ chính','；テンポ変化は主なテンポに統一'],
+eMidi:['不是可讀取的 MIDI 檔','Not a readable MIDI file','Không phải tệp MIDI đọc được','読み込めるMIDIファイルではありません'],
 // 訊息
 fnSq:['方塊簡譜','block-score','ban-nhac-khoi','ブロック譜'],
 fnNum:['數字譜','number-score','ban-so','数字譜'],
@@ -378,6 +397,8 @@ document.getElementById('clear').onclick = () => {
     });
 
     rows.splice(1);
+    if(meta)delete meta.flat;
+    midi=null;
 
     save();
     render();
@@ -555,6 +576,7 @@ function fillBoxes(slots){
   const n=Math.max(1,Math.ceil(slots.length/cols));
   rows=Array.from({length:n},newRow);
   slots.forEach((c,i)=>{rows[Math.floor(i/cols)][i%cols]=c});
+  if(meta)delete meta.flat;
   save();render();return true;
 }
 function readText(buf){
@@ -594,6 +616,7 @@ function decryptSky(song){
   return out;
 }
 function importAny(raw){
+  midi=null;
   const txt=raw.replace(/^\s*```.*$/gm,'').trim();
   if(!txt)throw new Error(t('eEmpty'));
   if(/^[\[{]/.test(txt)){
@@ -673,18 +696,113 @@ function convertSky(){
   for(let s=0;s<=max;s++)slots.push(m[s]?m[s].map(v=>col[v]):newBox());
   if(fillBoxes(slots))msg(t('done',slots.length));
 }
+// ---- MIDI 匯入 ----
+let midi=null;
+function parseMidi(buf){
+  const u=new Uint8Array(buf),fail=()=>{throw new Error(t('eMidi'))};
+  let p=0;
+  const byte=()=>p<u.length?u[p++]:fail();
+  const int=n=>{let v=0;while(n--)v=v*256+byte();return v};
+  const str=()=>String.fromCharCode(byte(),byte(),byte(),byte());
+  const vlq=()=>{let v=0,b;do{b=byte();v=v*128+(b&127)}while(b&128);return v};
+  let id=str();
+  if(id==='RIFF'){p=20;id=str()} // .rmi 包裝
+  if(id!=='MThd')fail();
+  const hlen=int(4),start=p;int(2);const ntrk=int(2),tpq=int(2);
+  if(!tpq||tpq&0x8000)fail(); // 不支援 SMPTE 時間格式
+  p=start+hlen;
+  const notes=[],tempos=[];let end=0;
+  for(let tr=0;tr<ntrk&&p+8<=u.length;){
+    const type=str(),len=int(4),stop=Math.min(p+len,u.length);
+    if(type!=='MTrk'){p=stop;continue}
+    let tick=0,st=0;
+    while(p<stop){
+      tick+=vlq();
+      let b=byte();
+      if(b<128){if(!st)fail();p--;b=st} // running status
+      if(b===0xFF){
+        const m=byte(),n=vlq();
+        if(m===0x51&&n===3)tempos.push({tick,us:int(3)});else p+=n;
+        st=0;
+      }else if(b===0xF0||b===0xF7){const n=vlq();p+=n;st=0}
+      else if(b<0xF0){
+        st=b;const hi=b&0xF0,ch=b&15,d1=byte(),d2=(hi===0xC0||hi===0xD0)?0:byte();
+        if(hi===0x90&&d2&&ch!==9){notes.push({tick,note:d1,part:tr+':'+ch});end=Math.max(end,tick)} // 略過鼓組
+      }else fail();
+    }
+    p=stop;tr++;
+  }
+  if(!notes.length)throw new Error(t('noPlay'));
+  // 主要速度＝持續最久的 tempo
+  tempos.sort((a,b)=>a.tick-b.tick);
+  if(!tempos.length||tempos[0].tick>0)tempos.unshift({tick:0,us:500000});
+  const dur={};
+  tempos.forEach((x,i)=>{const nx=i+1<tempos.length?tempos[i+1].tick:Math.max(end,x.tick);dur[x.us]=(dur[x.us]||0)+nx-x.tick});
+  const us=+Object.keys(dur).sort((a,b)=>dur[b]-dur[a])[0];
+  return {tpq,notes,us,varies:Object.keys(dur).filter(k=>dur[k]>0).length>1};
+}
+const WHITE={0:0,2:1,4:2,5:3,7:4,9:5,11:6};
+const toKey=r=>r>=0&&r<=24&&WHITE[r%12]!==undefined?Math.floor(r/12)*7+WHITE[r%12]:-1;
+function convertMidi(){
+  const {tpq,notes,us,varies}=midi;
+  // 選移調(1=?)與八度，讓最多音落在 15 鍵上；同分時優先不移調
+  let best={hit:-1};
+  for(const tr of [0,1,2,3,4,5,6,7,8,9,10,11])for(const o of [0,-1,1,-2,2,-3,3]){
+    const hit=notes.filter(n=>toKey(n.note-60-tr-12*o)>=0).length;
+    if(hit>best.hit)best={hit,tr,o};
+  }
+  // 每拍切幾格：自動＝97% 以上的音能對齊的最粗格線
+  const off=d=>notes.filter(n=>{const x=n.tick*d/tpq;return Math.abs(x-Math.round(x))>.08}).length;
+  const div=+$('midGrid').value||[1,2,4,3,8,6].find(d=>off(d)<=notes.length*.03)||8;
+  const step=tpq/div,ms=Math.max(10,Math.round(us/1000/div));
+  // 左右手：依音軌/聲道分組，平均音高最高者為右手
+  const sum={};
+  notes.forEach(n=>{const g=sum[n.part]=sum[n.part]||[0,0];g[0]+=n.note;g[1]++});
+  const avg=k=>sum[k][0]/sum[k][1],right=Object.keys(sum).sort((a,b)=>avg(b)-avg(a))[0];
+  const hands=$('midColor').value==='hands'&&Object.keys(sum).length>1;
+  const slots=[];let fold=0,sharp=0;
+  notes.forEach(n=>{
+    let r=n.note-60-best.tr-12*best.o;
+    if(r<0||r>24){fold++;while(r<0)r+=12;while(r>24)r-=12}
+    if(toKey(r)<0){sharp++;r=r>0?r-1:r+1}
+    const s=Math.round(n.tick/step),k=toKey(r);
+    while(slots.length<=s)slots.push(newBox());
+    const v=hands&&n.part!==right?2:1;
+    if(slots[s][k]!==1)slots[s][k]=v; // 兩手同鍵時保留右手
+  });
+  if(!fillBoxes(slots))return;
+  meta={name:midi.name,bpm:Math.round(60000/ms),pitchLevel:best.tr,flat:hands};
+  $('unit').value=ms;$('pKey').value=best.tr;$('pKey').onchange();
+  save();render();
+  const snap=off(div);
+  msg(t('midDone',notes.length,slots.length,ms)
+    +(best.tr?t('midKey',$('pKey').selectedOptions[0].text):'')
+    +(fold?t('midFold',fold):'')+(sharp?t('midSharp',sharp):'')
+    +(snap?t('midSnap',snap):'')+(varies?t('midTempo'):''));
+}
+$('midBtn').onclick=()=>$('midFile').click();
+$('midFile').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(pTimer)stopPlay();
+  try{
+    midi={...parseMidi(await f.arrayBuffer()),name:f.name.replace(/\.(midi?|rmi)$/i,'')};
+    sky=null;convertMidi();
+  }catch(err){midi=null;msg(t('readFail',err.message))}
+  e.target.value='';
+};
+$('midGrid').onchange=$('midColor').onchange=()=>{if(midi)convertMidi()};
 let backup=null;
 $('trimBtn').onclick=()=>{
   const all=rows.flat(),kept=all.filter(b=>b.some(v=>v)),n=all.length-kept.length;
   if(!n){msg(t('noBlank'));return}
   if(!kept.length){msg(t('allBlank'));return}
-  backup=JSON.stringify({cols,rows});
+  backup=JSON.stringify({cols,rows,flat:!!(meta&&meta.flat)});
   rows=Array.from({length:Math.ceil(kept.length/cols)},newRow);
   kept.forEach((b,i)=>{rows[Math.floor(i/cols)][i%cols]=b});
   save();render();msg(t('trimmed',n));$('undoBtn').hidden=false;
 };
 $('undoBtn').onclick=()=>{
-  if(!backup)return;const o=JSON.parse(backup);rows=o.rows;cols=o.cols;
+  if(!backup)return;const o=JSON.parse(backup);rows=o.rows;cols=o.cols;if(meta)meta.flat=o.flat;
   save();render();$('undoBtn').hidden=true;backup=null;msg(t('undone'));
 };
 // ---- 方塊合併：連續方塊疊成 第1層黑 → 第2層紅 → 第3層藍 ----
@@ -709,9 +827,10 @@ $('mergeBtn').onclick=()=>{
   });
   flush();
   if(out.length>=all.length){msg(t('noMerge'));return}
-  backup=JSON.stringify({cols,rows});
+  backup=JSON.stringify({cols,rows,flat:!!(meta&&meta.flat)});
   rows=Array.from({length:Math.ceil(out.length/cols)},newRow);
   out.forEach((b,i)=>{rows[Math.floor(i/cols)][i%cols]=b});
+  if(meta)delete meta.flat; // 合併後顏色代表先後順序
   save();render();msg(t('merged',all.length,out.length));$('undoBtn').hidden=false;
 };
 
@@ -727,6 +846,7 @@ $('txt').onclick=()=>{
   $('tBits').value=num(m.bitsPerPage,16);
   $('tPitch').value=num(m.pitchLevel,0);
   $('tComposed').checked=m.isComposed!==false;
+  $('tSeq').value=m.flat?'flat':'seq';
   $('tx').showModal();
 };
 $('tBpm').oninput=()=>{const b=+$('tBpm').value;if(b>0)$('tMs').value=Math.round(60000/b)};
@@ -766,7 +886,7 @@ $('tGo').onclick=()=>{
   const url=URL.createObjectURL(blob);
   download(url,song.name.replace(/[\\/:*?"<>|]/g,'_')+'.txt');
   setTimeout(()=>URL.revokeObjectURL(url),1000);
-  const {songNotes,isEncrypted,...rest}=song;meta=rest;save();
+  const {songNotes,isEncrypted,...rest}=song;meta={...rest,flat:!!(meta&&meta.flat)};save();
   msg(t('exported',notes.length));
 };
 
@@ -821,7 +941,7 @@ function syncMode(){
   $('tabSq').classList.toggle('on',!n);$('tabNum').classList.toggle('on',n);
   ['nPer','nBpr','nStyle'].forEach(id=>{});
 }
-function render(){if(mode==='num')renderNum();else renderSq();syncMode()}
+function render(){if(mode==='num')renderNum();else renderSq();syncMode();$('pSeq').disabled=!!(meta&&meta.flat)}
 function setMode(m){mode=m;nsave();render()}
 $('tabSq').onclick=()=>setMode('sq');$('tabNum').onclick=()=>setMode('num');
 $('nPer').value=nst.per;$('nBpr').value=nst.bpr;$('nStyle').value=nst.style;$('nAuto').checked=nst.auto;
@@ -946,7 +1066,7 @@ function playSteps(from){ // 與 TXT 匯出一致：每個方塊依 黑→紅→
   const steps=[];
   rows.flat().forEach((box,bi)=>{
     if(bi<from)return;
-    const cs=$('pSeq').checked?[1,2,3].filter(c=>box.includes(c)):[0];
+    const cs=$('pSeq').checked&&!(meta&&meta.flat)?[1,2,3].filter(c=>box.includes(c)):[0];
     if(!cs.length){steps.push({bi,keys:[]});return}
     cs.forEach(c=>steps.push({bi,keys:box.map((v,i)=>v&&(!c||v===c)?i:-1).filter(i=>i>=0)}));
   });
