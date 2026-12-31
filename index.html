@@ -627,6 +627,7 @@ function importAny(raw){
     if(d&&d.isEncrypted){d=decryptSky(d);msg(t('decrypted',d.name||''))}
     if(!d)throw new Error(t('eUnknown'));
     if(!Array.isArray(d.songNotes))throw new Error(t('eNotSky'));
+    if(restoreLayout(d))return;
     sky=d;meta={name:d.name,author:d.author,transcribedBy:d.transcribedBy,isComposed:d.isComposed,bpm:d.bpm,bitsPerPage:d.bitsPerPage,pitchLevel:d.pitchLevel};$('unit').value='';convertSky();return;
   }
   const toks=txt.split(/[\s|]+/).filter(Boolean);sky=null;
@@ -852,10 +853,9 @@ $('txt').onclick=()=>{
 $('tBpm').oninput=()=>{const b=+$('tBpm').value;if(b>0)$('tMs').value=Math.round(60000/b)};
 $('tMs').oninput=()=>{const u=+$('tMs').value;if(u>0)$('tBpm').value=Math.round(60000/u)};
 $('tCancel').onclick=()=>$('tx').close();
-$('tGo').onclick=()=>{
-  const unit=+$('tMs').value>0?+$('tMs').value:260,seq=$('tSeq').value==='seq';
+function boxNotes(boxes,unit,seq){
   const notes=[];let step=0;
-  rows.flat().forEach(box=>{
+  boxes.forEach(box=>{
     const cs=seq?[1,2,3].filter(c=>box.includes(c)):[0]; // 依顏色展開成先後；或整個方塊同時
     if(!cs.length){step++;return}
     cs.forEach(c=>{
@@ -863,6 +863,27 @@ $('tGo').onclick=()=>{
       step++;
     });
   });
+  return notes;
+}
+// 還原本站匯出的版面（空白方塊、顏色、每列譜數）。音符若被其他工具改過就不採用
+function restoreLayout(d){
+  const L=d.blockScore;
+  if(!L||!Array.isArray(L.boxes)||!(L.ms>0)||!(L.cols>=1&&L.cols<=12)||!L.boxes.every(x=>/^[0-3]{15}$/.test(x)))return false;
+  const boxes=L.boxes.map(x=>[...x].map(Number));
+  const sig=a=>a.map(n=>n.time+' '+String(n.key).replace(/^\d/,'')).sort().join();
+  if(sig(boxNotes(boxes,L.ms,L.seq))!==sig(d.songNotes))return false;
+  const old=cols;cols=Math.floor(L.cols);
+  if(!fillBoxes(boxes)){cols=old;return true}
+  const {songNotes,isEncrypted,blockScore,...info}=d;
+  meta={...info,flat:!!L.flat};sky=null;
+  $('unit').value=L.ms;
+  if(d.pitchLevel>=0&&d.pitchLevel<12){$('pKey').value=d.pitchLevel;$('pKey').onchange()}
+  save();render();msg(t('done',boxes.length));
+  return true;
+}
+$('tGo').onclick=()=>{
+  const unit=+$('tMs').value>0?+$('tMs').value:260,seq=$('tSeq').value==='seq';
+  const boxes=rows.flat(),notes=boxNotes(boxes,unit,seq);
   $('tx').close();
   if(!notes.length){msg(t('noExport'));return}
   const song={
@@ -874,7 +895,8 @@ $('tGo').onclick=()=>{
     bitsPerPage:num($('tBits').value,16),
     pitchLevel:num($('tPitch').value,0),
     isEncrypted:false,
-    songNotes:notes
+    songNotes:notes,
+    blockScore:{ms:unit,seq,cols,flat:!!(meta&&meta.flat),boxes:boxes.map(b=>b.join(''))}
   };
   const text=JSON.stringify([song]);
   let blob;
@@ -886,7 +908,7 @@ $('tGo').onclick=()=>{
   const url=URL.createObjectURL(blob);
   download(url,song.name.replace(/[\\/:*?"<>|]/g,'_')+'.txt');
   setTimeout(()=>URL.revokeObjectURL(url),1000);
-  const {songNotes,isEncrypted,...rest}=song;meta={...rest,flat:!!(meta&&meta.flat)};save();
+  const {songNotes,isEncrypted,blockScore,...rest}=song;meta={...rest,flat:!!(meta&&meta.flat)};save();
   msg(t('exported',notes.length));
 };
 
